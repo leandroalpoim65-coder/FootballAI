@@ -107,6 +107,70 @@ def test_missing_history_returns_null_rates_without_failing():
     assert pd.isna(stats["model_o15_probability"])
 
 
+def test_model_uses_twenty_match_window_and_calibrated_goal_scale():
+    historical = pd.DataFrame(
+        [
+            ("2026-01-01", "League", "Home", "Opponent 1", 1, 1),
+            ("2026-01-02", "League", "Opponent 2", "Away", 1, 1),
+            ("2026-01-03", "League", "Home", "Opponent 3", 1, 1),
+            ("2026-01-04", "League", "Opponent 4", "Away", 1, 1),
+            ("2026-01-05", "League", "Home", "Opponent 5", 1, 1),
+            ("2026-01-06", "League", "Opponent 6", "Away", 1, 1),
+            ("2026-01-07", "League", "Other 1", "Other 2", 1, 1),
+            ("2026-01-08", "League", "Other 3", "Other 4", 1, 1),
+            ("2026-01-09", "League", "Other 5", "Other 6", 1, 1),
+            ("2026-01-10", "League", "Other 7", "Other 8", 1, 1),
+        ],
+        columns=["date", "league", "home_team", "away_team", "home_goals", "away_goals"],
+    )
+    upcoming = pd.DataFrame(
+        [
+            {
+                "date": "2026-01-11",
+                "league": "League",
+                "home_team": "Home",
+                "away_team": "Away",
+            }
+        ]
+    )
+
+    stats = build_over25_support_table(upcoming, historical).iloc[0]
+
+    assert stats["model_home_form_sample"] == 3
+    assert stats["model_home_venue_sample"] == 3
+    assert stats["model_away_form_sample"] == 3
+    assert stats["model_away_venue_sample"] == 3
+    assert stats["expected_home_goals"] == pytest.approx(1.05)
+    assert stats["expected_away_goals"] == pytest.approx(1.05)
+
+
+def test_zero_league_goal_baseline_skips_forecast_without_error():
+    historical = pd.DataFrame(
+        [
+            (
+                f"2026-01-{day:02d}",
+                "League",
+                "Home" if day % 2 else f"Opponent H{day}",
+                f"Opponent A{day}" if day % 2 else "Away",
+                0,
+                0,
+            )
+            for day in range(1, 11)
+        ],
+        columns=["date", "league", "home_team", "away_team", "home_goals", "away_goals"],
+    )
+    upcoming = pd.DataFrame(
+        [{"date": "2026-01-11", "league": "League", "home_team": "Home", "away_team": "Away"}]
+    )
+
+    stats = build_over25_support_table(upcoming, historical).iloc[0]
+
+    assert pd.isna(stats["expected_home_goals"])
+    assert pd.isna(stats["expected_away_goals"])
+    assert pd.isna(stats["model_o25_probability"])
+    assert stats["stats_suggestion"] == "Insufficient league scoring baseline"
+
+
 def test_probability_commentary_explains_likelihood_without_promising_certainty():
     assert "mais provável acontecer do que não" in probability_commentary("Mais de 2.5", 0.7)
     assert "menos provável acontecer do que não" in probability_commentary("Casa vence", 0.3)

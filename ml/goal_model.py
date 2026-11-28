@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import exp
+from math import exp, isfinite, log, sqrt
 from typing import Any, Mapping
 
 
@@ -18,6 +18,7 @@ class GoalModelConfig:
 
 
 DEFAULT_CONFIG = GoalModelConfig()
+PRODUCTION_GOAL_SCALE = 1.05
 
 
 def _to_float(value: Any, default: float | None = None) -> float | None:
@@ -207,6 +208,81 @@ def estimate_lambdas_from_features(
     return (
         _clip(float(lambda_home), config.min_lambda, config.max_lambda),
         _clip(float(lambda_away), config.min_lambda, config.max_lambda),
+    )
+
+
+def estimate_lambdas_from_attack_defense(
+    match_history_features: Mapping[str, Any],
+    *,
+    league_home_avg: float,
+    league_away_avg: float,
+    venue_weight: float = 0.65,
+    goal_scale: float = 1.0,
+    config: GoalModelConfig = DEFAULT_CONFIG,
+) -> tuple[float, float]:
+    """Estimate goal rates from recent attack and defence rates versus league baselines."""
+    required = (
+        "home_attack_overall",
+        "home_defense_overall",
+        "away_attack_overall",
+        "away_defense_overall",
+        "home_attack_at_home",
+        "home_defense_at_home",
+        "away_attack_away",
+        "away_defense_away",
+    )
+    rates = {name: _to_float(match_history_features.get(name)) for name in required}
+    home_baseline = _to_float(league_home_avg)
+    away_baseline = _to_float(league_away_avg)
+    weight = _to_float(venue_weight)
+    scale = _to_float(goal_scale)
+    if any(value is None or not isfinite(value) or value < 0 for value in rates.values()):
+        raise ValueError("As taxas de ataque e defesa devem ser números finitos não negativos.")
+    if (
+        home_baseline is None
+        or away_baseline is None
+        or not isfinite(home_baseline)
+        or not isfinite(away_baseline)
+        or home_baseline <= 0
+        or away_baseline <= 0
+    ):
+        raise ValueError("As médias de golos da liga devem ser positivas e finitas.")
+    if weight is None or not isfinite(weight) or not 0.0 <= weight <= 1.0:
+        raise ValueError("venue_weight deve estar entre 0 e 1.")
+    if scale is None or not isfinite(scale) or scale <= 0.0:
+        raise ValueError("goal_scale deve ser positivo e finito.")
+
+    epsilon = 1e-8
+    home_general = home_baseline * sqrt(
+        max(epsilon, rates["home_attack_overall"] / home_baseline)
+        * max(epsilon, rates["away_defense_overall"] / home_baseline)
+    )
+    away_general = away_baseline * sqrt(
+        max(epsilon, rates["away_attack_overall"] / away_baseline)
+        * max(epsilon, rates["home_defense_overall"] / away_baseline)
+    )
+    home_venue = home_baseline * sqrt(
+        max(epsilon, rates["home_attack_at_home"] / home_baseline)
+        * max(epsilon, rates["away_defense_away"] / home_baseline)
+    )
+    away_venue = away_baseline * sqrt(
+        max(epsilon, rates["away_attack_away"] / away_baseline)
+        * max(epsilon, rates["home_defense_at_home"] / away_baseline)
+    )
+
+    lambda_home = exp(
+        (1.0 - weight) * log(max(epsilon, home_general))
+        + weight * log(max(epsilon, home_venue))
+    )
+    lambda_away = exp(
+        (1.0 - weight) * log(max(epsilon, away_general))
+        + weight * log(max(epsilon, away_venue))
+    )
+    lambda_home *= scale
+    lambda_away *= scale
+    return (
+        _clip(lambda_home, config.min_lambda, config.max_lambda),
+        _clip(lambda_away, config.min_lambda, config.max_lambda),
     )
 
 

@@ -16,7 +16,43 @@ As tabelas incluem uma leitura em linguagem simples das probabilidades: se o
 evento é estimado acima, abaixo ou ao nível de 50%, e qual resultado 1X2 é o
 mais provável individualmente. Na vista de odds, a leitura também compara a
 probabilidade do modelo com a probabilidade implícita na odd. São interpretações
-das estimativas, não previsões garantidas; o modelo ainda não está calibrado.
+das estimativas, não previsões garantidas. O modelo usa uma calibração global
+escolhida em desenvolvimento; ainda não foi validada de forma independente.
+
+### Modelo de probabilidades
+
+O modelo reconstruído usa apenas resultados finais anteriores ao jogo. Calcula
+forças de ataque e defesa de cada equipa face às médias da liga, combinando
+até 20 jogos gerais e 20 jogos no respetivo terreno; a média da liga usa até
+50 resultados anteriores. Um modelo Poisson transforma as taxas esperadas em
+probabilidades 1X2, totais, ambas marcam e golos por equipa. Não usa odds,
+xG, lesões, alinhamentos ou notícias.
+
+O script `research_result_only_goal_models.py` repete uma validação cronológica
+com seis colunas dos CSV football-data (`Division`, `MatchDate`, `HomeTeam`,
+`AwayTeam`, `FTHome`, `FTAway`). Escolhe a configuração e a escala global de
+golos apenas no período de desenvolvimento; depois reporta o período posterior
+como holdout. Jogos da mesma data são previstos antes de qualquer resultado
+desse dia entrar no histórico. A experiência documentada usou CSV públicos
+espelhados pelo repositório `xgabora/Club-Football-Match-Data`, atribuídos a
+Football-Data.co.uk; odds e restantes colunas foram ignoradas:
+
+```bash
+python research_result_only_goal_models.py --csv CAMINHO_DOS_RESULTADOS.csv
+```
+
+O holdout já foi consultado durante a investigação e não é um teste
+independente. A melhoria observada não prova que o modelo seja lucrativo ou
+que mantenha desempenho futuro. A escala global reduz/eleva ambas as médias
+de golos e não equivale a uma calibração independente por liga ou mercado.
+
+Na amostra exploratória de 5.990 jogos E0/E1/E2 (4.405 desenvolvimento,
+1.585 holdout), a configuração selecionada usa janela 20, peso casa/fora 0,65
+e escala global 1,05. No holdout, os Brier do modelo anterior foram 0,6473
+(1X2), 0,2597 (+2,5) e 0,2515 (ambas marcam); no modelo reconstruído foram
+0,6387, 0,2513 e 0,2473. Brier menor é melhor. Esta amostra já foi consultada
+durante a investigação, logo os valores são exploratórios, não uma estimativa
+imparcial do desempenho futuro.
 
 ## Agente de odds
 
@@ -28,7 +64,8 @@ probabilidades experimentais do modelo de golos com as odds atuais da tabela
 São usados jogos futuros com histórico suficiente e odds com data de observação
 válida, anterior ao jogo e com até 24 horas. São suportados 1X2, ambas marcam,
 totais de golos e totais por equipa em linhas de meio golo. Odds podem ser
-medianas de várias casas. Probabilidades não calibradas e valor esperado
+medianas de várias casas. Probabilidades ainda não validadas de forma
+independente e valor esperado
 positivo não garantem resultados ou lucro.
 
 ### Agente especialista em estratégias
@@ -37,9 +74,9 @@ A vista **Agente de estratégias** avalia três regras predefinidas a partir das
 oportunidades guardadas em `goal_model_shadow` e dos resultados já liquidados.
 Separa por data os primeiros 70% para desenvolvimento e os 30% finais para
 holdout; exige pelo menos 50 seleções no desenvolvimento, 30 no holdout e ROI
-positivo nos dois períodos. Só uma estratégia que passe pode filtrar as odds
-atuais, com no máximo uma seleção por jogo. Caso contrário, não apresenta
-seleções.
+positivo nos dois períodos. O relatório existente baseia-se em previsões
+guardadas de versões anteriores do modelo e é mostrado apenas como histórico:
+não pode aprovar uma regra para filtrar probabilidades atuais.
 
 É um agente determinístico de simulação, não executa apostas nem aprende uma
 estratégia lucrativa. A separação temporal interna não é um teste independente:

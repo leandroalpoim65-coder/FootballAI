@@ -5,11 +5,16 @@ import math
 import numpy as np
 import pandas as pd
 
-from ml.goal_model import estimate_lambdas_from_features, project_match_from_lambdas
+from ml.goal_model import (
+    PRODUCTION_GOAL_SCALE,
+    estimate_lambdas_from_attack_defense,
+    project_match_from_lambdas,
+)
 from ml.paper_trade import DIVISION_LEAGUE_MAP, normalize_league, normalize_team
 
 MIN_TEAM_HISTORY = 3
 MIN_LEAGUE_HISTORY = 10
+MODEL_TEAM_WINDOW = 20
 OVER_LEAN_THRESHOLD = 0.58
 UNDER_LEAN_THRESHOLD = 0.42
 
@@ -82,6 +87,14 @@ def build_over25_support_table(
         )
         home_form = _team_form(prior, home_key, team_window)
         away_form = _team_form(prior, away_key, team_window)
+        model_home_form = _team_form(prior, home_key, MODEL_TEAM_WINDOW)
+        model_away_form = _team_form(prior, away_key, MODEL_TEAM_WINDOW)
+        model_home_venue = _venue_matches(
+            prior, home_key, "home", MODEL_TEAM_WINDOW
+        )
+        model_away_venue = _venue_matches(
+            prior, away_key, "away", MODEL_TEAM_WINDOW
+        )
         league_last = prior.sort_values("date", ascending=False).head(league_window)
 
         over_open = _valid_odd(fixture.get("odd_over25_current")) or _valid_odd(
@@ -97,10 +110,10 @@ def build_over25_support_table(
             market_probability = implied_over / (implied_over + implied_under)
 
         preview = _build_goal_preview(
-            home_form=home_form,
-            away_form=away_form,
-            home_venue=home_last,
-            away_venue=away_last,
+            home_form=model_home_form,
+            away_form=model_away_form,
+            home_venue=model_home_venue,
+            away_venue=model_away_venue,
             league_matches=league_last,
         )
         latest_league_match = league_last["date"].max() if not league_last.empty else None
@@ -117,7 +130,9 @@ def build_over25_support_table(
                 "home_team": fixture.get("home_team"),
                 "away_team": fixture.get("away_team"),
                 "home_o25_rate": _rate(home_last),
+                "model_home_form_sample": model_home_form["sample"],
                 "home_sample": len(home_last),
+                "model_home_venue_sample": len(model_home_venue),
                 "home_form_scored": home_form["scored"],
                 "home_form_conceded": home_form["conceded"],
                 "home_form_sample": home_form["sample"],
@@ -125,7 +140,9 @@ def build_over25_support_table(
                 "home_venue_conceded": _average(home_last, "away_goals"),
                 "home_avg_total_goals": _average(home_last, "total_goals"),
                 "away_o25_rate": _rate(away_last),
+                "model_away_form_sample": model_away_form["sample"],
                 "away_sample": len(away_last),
+                "model_away_venue_sample": len(model_away_venue),
                 "away_form_scored": away_form["scored"],
                 "away_form_conceded": away_form["conceded"],
                 "away_form_sample": away_form["sample"],
@@ -235,6 +252,19 @@ def _team_form(
     }
 
 
+def _venue_matches(
+    history: pd.DataFrame,
+    team_key: str,
+    venue: str,
+    window: int,
+) -> pd.DataFrame:
+    if venue == "home":
+        matches = history.loc[history["home_key"] == team_key]
+    else:
+        matches = history.loc[history["away_key"] == team_key]
+    return matches.sort_values("date", ascending=False).head(window)
+
+
 def _build_goal_preview(
     *,
     home_form: dict[str, float | int | None],
@@ -280,20 +310,28 @@ def _build_goal_preview(
     ):
         return missing
 
+    league_home_avg = float(league_matches["home_goals"].mean())
+    league_away_avg = float(league_matches["away_goals"].mean())
+    if league_home_avg <= 0 or league_away_avg <= 0:
+        missing["stats_suggestion"] = "Insufficient league scoring baseline"
+        return missing
+
     features = {
-        "home_avg_scored_5": home_form["scored"],
-        "home_avg_conceded_5": home_form["conceded"],
-        "away_avg_scored_5": away_form["scored"],
-        "away_avg_conceded_5": away_form["conceded"],
-        "home_home_avg_scored_5": float(home_venue["home_goals"].mean()),
-        "home_home_avg_conceded_5": float(home_venue["away_goals"].mean()),
-        "away_away_avg_scored_5": float(away_venue["away_goals"].mean()),
-        "away_away_avg_conceded_5": float(away_venue["home_goals"].mean()),
+        "home_attack_overall": home_form["scored"],
+        "home_defense_overall": home_form["conceded"],
+        "away_attack_overall": away_form["scored"],
+        "away_defense_overall": away_form["conceded"],
+        "home_attack_at_home": float(home_venue["home_goals"].mean()),
+        "home_defense_at_home": float(home_venue["away_goals"].mean()),
+        "away_attack_away": float(away_venue["away_goals"].mean()),
+        "away_defense_away": float(away_venue["home_goals"].mean()),
     }
-    lambda_home, lambda_away = estimate_lambdas_from_features(
+    lambda_home, lambda_away = estimate_lambdas_from_attack_defense(
         features,
-        league_home_avg=float(league_matches["home_goals"].mean()),
-        league_away_avg=float(league_matches["away_goals"].mean()),
+        league_home_avg=league_home_avg,
+        league_away_avg=league_away_avg,
+        venue_weight=0.65,
+        goal_scale=PRODUCTION_GOAL_SCALE,
     )
     projection = project_match_from_lambdas(lambda_home, lambda_away)
     over_probability = float(projection["totals"]["2.5"]["over"])

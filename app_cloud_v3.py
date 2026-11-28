@@ -9,10 +9,7 @@ import streamlit as st
 from libsql_client import create_client_sync
 
 from agent.market_value import rank_market_values, select_research_candidates
-from agent.strategy_advisor import (
-    evaluate_strategies,
-    select_live_opportunities,
-)
+from agent.strategy_advisor import evaluate_strategies
 from dashboard_stats import (
     build_over25_support_table,
     build_retrospective_match_table,
@@ -316,18 +313,25 @@ def render_match_analysis(fixtures: pd.DataFrame) -> None:
         )
     with st.expander("Histórico utilizado"):
         st.write(
-            f"Últimos jogos gerais: casa {game['home_form_sample']}, fora {game['away_form_sample']}; "
-            f"em casa/fora: {game['home_sample']}/{game['away_sample']}; "
-            f"jogos da liga: {game['league_sample']}."
+            f"Para estimar golos, o modelo usa até 20 jogos gerais por equipa "
+            f"(casa {game['model_home_form_sample']}, fora {game['model_away_form_sample']}), "
+            f"até 20 jogos no respetivo terreno "
+            f"(casa {game['model_home_venue_sample']}, fora {game['model_away_venue_sample']}) "
+            f"e até 50 jogos da liga ({game['league_sample']})."
+        )
+        st.write(
+            f"Forma recente mostrada: últimos {game['home_form_sample']} jogos da equipa da casa "
+            f"e {game['away_form_sample']} da equipa visitante; "
+            f"amostra casa/fora: {game['home_sample']}/{game['away_sample']}."
         )
         st.write(
             f"Último jogo da liga usado: {game['league_history_latest_date'] or '—'} "
             f"(idade à data do encontro: {game['league_history_age_days']} dias)."
         )
     st.caption(
-        "As probabilidades são estimativas experimentais do modelo Poisson, não calibradas "
-        "nem garantidas. Uma probabilidade de 70% não significa certeza neste jogo; o modelo "
-        "usa resultados anteriores e não inclui lesões ou notícias."
+        "As probabilidades são estimativas experimentais de um modelo Poisson com escala "
+        "global ajustada em desenvolvimento, não validadas independentemente nem garantidas. "
+        "70% não significa certeza; o modelo usa resultados anteriores, sem lesões ou notícias."
     )
 
 
@@ -335,8 +339,9 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
     st.header("🤖 Agente de odds")
     st.caption("Compara as probabilidades do modelo com as odds disponíveis.")
     st.warning(
-        "Investigação apenas: o modelo sobrestimou probabilidades em testes históricos. "
-        "VE positivo não garante lucro nem é uma recomendação. O agente não coloca apostas."
+        "Investigação apenas: o modelo foi selecionado por backtest cronológico e tem "
+        "calibração global exploratória, ainda não validada independentemente. "
+        "VE positivo não garante lucro nem é uma recomendação; não são colocadas apostas."
     )
     view = st.radio(
         "Vista",
@@ -397,19 +402,11 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
         )
         candidates = select_research_candidates(opportunities)
     elif view == "Agente de estratégias":
-        eligible = next(
-            (report for report in strategy_reports if report["eligible"]),
-            None,
+        st.info(
+            "Este relatório usa previsões guardadas antes da reconstrução do modelo. "
+            "É apenas histórico exploratório e não será aplicado às probabilidades atuais."
         )
-        if eligible is None:
-            st.info("Sem estratégia aprovada no teste temporal; o agente não seleciona jogos.")
-            return
-        strategy = eligible["strategy"]
-        st.info(f"A aplicar em modo de observação a estratégia **{strategy.name}**.")
-        candidates = [
-            item["selection"]
-            for item in select_live_opportunities(opportunities, strategy)
-        ]
+        return
     else:
         positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=False)
         sort_by = st.selectbox("Ordenar por", ["Probabilidade", "Valor esperado"])
@@ -490,7 +487,8 @@ def render_strategy_report(reports: list[dict]) -> None:
     st.subheader("Agente especialista em estratégias")
     st.caption(
         "Compara três regras fixas em dados liquidados: 70% inicial para desenvolvimento e "
-        "30% final como holdout cronológico. No máximo uma seleção por jogo; sem stake real."
+        "30% final como holdout cronológico. As probabilidades guardadas são de versões "
+        "anteriores do modelo; o resultado não aprova regras para o modelo atual."
     )
     if not reports:
         st.warning(
@@ -514,15 +512,15 @@ def render_strategy_report(reports: list[dict]) -> None:
                 "ROI treino": pct(development["roi"]),
                 "Seleções holdout": holdout["picks"],
                 "ROI holdout": pct(holdout["roi"]),
-                "Estado": "Elegível para observação" if report["eligible"] else "Não aprovada",
+                "Estado": "Aprovada no snapshot antigo" if report["eligible"] else "Não aprovada",
             }
         )
     st.dataframe(pd.DataFrame(display), width="stretch", hide_index=True)
     eligible = next((report for report in reports if report["eligible"]), None)
     if eligible:
-        st.success(
-            f"{eligible['strategy'].name} passou o critério interno e pode filtrar mercados "
-            "atuais em modo de observação."
+        st.warning(
+            f"{eligible['strategy'].name} passou apenas no histórico do snapshot antigo; "
+            "não filtra mercados nem probabilidades atuais."
         )
     else:
         st.warning(
