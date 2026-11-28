@@ -118,6 +118,7 @@ def rank_market_values(
             continue
         opportunities.append(
             {
+                "fixture_key": str(row["fixture_key"]),
                 "date": fixture["date"],
                 "time": fixture["time"],
                 "league": fixture["league"],
@@ -137,3 +138,33 @@ def rank_market_values(
         )
     opportunities.sort(key=lambda item: (-item["ev"], -item["probability"]))
     return opportunities, summary
+
+
+def select_research_candidates(opportunities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    required = (
+        ("h2h", "home", -1.0),
+        ("h2h", "draw", -1.0),
+        ("h2h", "away", -1.0),
+        ("totals", "over", 2.5),
+        ("totals", "under", 2.5),
+    )
+    fixtures: dict[str, dict[tuple[str, str, float], dict[str, Any]]] = {}
+    for row in opportunities:
+        line = _number(row.get("line"))
+        if line is None:
+            continue
+        market_key = (str(row.get("market")), str(row.get("selection")), line)
+        if market_key in required:
+            fixtures.setdefault(str(row["fixture_key"]), {})[market_key] = row
+
+    selected = []
+    for markets in fixtures.values():
+        if not all(key in markets for key in required):
+            continue
+        eligible = [
+            markets[key] for key in required
+            if markets[key]["odd"] <= 5.0 and markets[key]["ev"] > 0
+        ]
+        if eligible:
+            selected.append(max(eligible, key=lambda row: row["ev"]))
+    return sorted(selected, key=lambda row: (-row["ev"], -row["probability"]))

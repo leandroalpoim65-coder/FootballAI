@@ -12,7 +12,7 @@ import streamlit as st
 from libsql_client import create_client_sync
 from sklearn.metrics import roc_auc_score
 
-from agent.market_value import rank_market_values
+from agent.market_value import rank_market_values, select_research_candidates
 from dashboard_assistant import (
     AssistantProviderError,
     match_open_trades,
@@ -463,15 +463,32 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
         st.info("Não há mercados com histórico e odds recentes suficientes para análise.")
         return
 
-    positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=False)
-    sort_by = st.selectbox("Ordenar por", ["Probabilidade", "Valor esperado"])
-    candidates = [
-        row for row in opportunities if not positive_only or row["ev"] > 0
-    ]
-    if sort_by == "Probabilidade":
-        candidates.sort(key=lambda row: (-row["probability"], -row["ev"]))
+    view = st.radio(
+        "Vista",
+        ["Todos os mercados", "Estratégia experimental"],
+        horizontal=True,
+    )
+    if view == "Estratégia experimental":
+        st.info(
+            "Melhor das 54 variantes exploradas segundo o pior retorno das épocas 2023/24 "
+            "e 2024/25: maior VE positivo por jogo, odd até 5, apenas 1X2 e +/-2.5. "
+            "Perdeu nas duas épocas de seleção e também em 2025/26. "
+            "As odds atuais podem diferir das históricas; não é uma recomendação."
+        )
+        candidates = select_research_candidates(opportunities)
+    else:
+        positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=False)
+        sort_by = st.selectbox("Ordenar por", ["Probabilidade", "Valor esperado"])
+        candidates = [
+            row for row in opportunities if not positive_only or row["ev"] > 0
+        ]
+        if sort_by == "Probabilidade":
+            candidates.sort(key=lambda row: (-row["probability"], -row["ev"]))
     if not candidates:
-        st.info("Nenhum mercado apresenta VE estimado positivo. Desative o filtro para ver os restantes.")
+        st.info(
+            "Nenhum mercado cumpre os critérios desta vista. A estratégia experimental "
+            "exige as cinco odds recentes de 1X2 e +/-2.5 para cada jogo."
+        )
         return
 
     market_names = {

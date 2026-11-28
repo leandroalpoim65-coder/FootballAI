@@ -40,3 +40,35 @@ python validate_market_value.py \
 O script compara Brier do modelo e das odds sem margem e simula uma seleção
 de VE positivo por jogo. Apenas avalia jogos com histórico e todas as cinco odds
 disponíveis; exclui resultados do mesmo dia da previsão.
+
+### Pesquisa de estratégias (experiência, não recomendação)
+
+Foram testadas 54 variantes: peso do modelo Poisson de 25%, 50% ou 100%
+(restante vindo das odds normalizadas), odd máxima de 3, 5 ou 100, VE acima
+de 0% ou 10%, e mercados 1X2, +/-2.5 ou ambos. Selecionou-se a variante com
+melhor retorno na pior das duas épocas de desenvolvimento, exigindo pelo menos
+80 seleções em cada época, e depois comparou-se com 2025/26. A época 2022/23
+foi usada como histórico inicial, pelo que a amostra difere da comparação anterior.
+
+A melhor variante manteve 100% Poisson e escolheu, entre 1X2 e +/-2.5, o maior
+VE positivo por jogo com odd até 5. Retorno por unidade: **-1,92%** em 2023/24
+(842 seleções), **-0,88%** em 2024/25 (872) e **-4,56%** em 2025/26 (883).
+O agente anterior sem limite de odd obteve, respetivamente, -5,02%, -5,50% e
+-11,09%. Nenhuma variante elegível foi lucrativa em ambas as épocas de seleção.
+
+A vista **Estratégia experimental** reproduz a regra escolhida com odds recentes
+do feed e exige as cinco odds, mas os dados históricos são de uma única casa e
+o feed pode conter medianas de várias casas. As odds históricas não têm hora
+exata de recolha. O período 2025/26 já tinha sido consultado em análises
+anteriores e não é um teste independente; não há evidência suficiente para
+promover a estratégia como lucrativa ou usar os resultados para apostar.
+
+Para repetir a pesquisa com CSV locais:
+
+```bash
+python research_market_value.py \
+  --history E0_2223.csv E1_2223.csv \
+  --development1 E0_2324.csv E1_2324.csv \
+  --development2 E0_2425.csv E1_2425.csv \
+  --evaluation E0_2526.csv E1_2526.csv
+```
