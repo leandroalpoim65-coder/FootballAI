@@ -414,8 +414,9 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
         "estimado é probabilidade × odd − 1; probabilidade mais alta não significa maior valor."
     )
     st.warning(
-        "Análise experimental, não calibrada: VE positivo não garante lucro. "
-        "O agente não coloca apostas nem gere dinheiro."
+        "Investigação apenas: o modelo sobrestimou probabilidades em testes históricos "
+        "e perdeu dinheiro em ambas as épocas analisadas. VE positivo não é uma "
+        "recomendação nem garante lucro. O agente não coloca apostas nem gere dinheiro."
     )
     if "matches" not in available_tables:
         st.info("A tabela de histórico de jogos não está disponível.")
@@ -462,8 +463,8 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
         st.info("Não há mercados com histórico e odds recentes suficientes para análise.")
         return
 
-    positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=True)
-    sort_by = st.selectbox("Ordenar por", ["Valor esperado", "Probabilidade"])
+    positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=False)
+    sort_by = st.selectbox("Ordenar por", ["Probabilidade", "Valor esperado"])
     candidates = [
         row for row in opportunities if not positive_only or row["ev"] > 0
     ]
