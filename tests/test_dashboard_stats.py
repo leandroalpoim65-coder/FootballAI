@@ -6,6 +6,8 @@ from dashboard_stats import (
     build_over25_support_table,
     build_retrospective_match_table,
     build_strategy_fixture_results,
+    probability_commentary,
+    probability_comparison_commentary,
 )
 
 
@@ -103,6 +105,20 @@ def test_missing_history_returns_null_rates_without_failing():
     assert pd.isna(stats["model_home_win_probability"])
     assert pd.isna(stats["model_double_chance_1x_probability"])
     assert pd.isna(stats["model_o15_probability"])
+
+
+def test_probability_commentary_explains_likelihood_without_promising_certainty():
+    assert "mais provável acontecer do que não" in probability_commentary("Mais de 2.5", 0.7)
+    assert "menos provável acontecer do que não" in probability_commentary("Casa vence", 0.3)
+    assert "hipóteses equilibradas" in probability_commentary("Ambas marcam", 0.5)
+    assert "sem estimativa" in probability_commentary("Empate", None)
+
+
+def test_probability_comparison_commentary_explains_model_market_gap():
+    assert "3.0 pp acima" in probability_comparison_commentary(0.53, 0.50)
+    assert "3.0 pp abaixo" in probability_comparison_commentary(0.47, 0.50)
+    assert "não comprova valor" in probability_comparison_commentary(0.50, 0.50)
+    assert "Sem comparação" in probability_comparison_commentary(None, 0.5)
 
 
 def test_division_codes_match_canonical_historical_leagues():

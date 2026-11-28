@@ -176,6 +176,38 @@ def _canonical_team(league: str, value: object) -> str:
     return str(value).strip()
 
 
+def probability_commentary(label: str, probability: object) -> str:
+    try:
+        value = float(probability)
+    except (TypeError, ValueError):
+        return f"{label}: sem estimativa disponível."
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        return f"{label}: sem estimativa disponível."
+    if value > 0.5:
+        interpretation = "o modelo estima que é mais provável acontecer do que não"
+    elif value < 0.5:
+        interpretation = "o modelo estima que é menos provável acontecer do que não"
+    else:
+        interpretation = "o modelo estima hipóteses equilibradas entre acontecer e não acontecer"
+    return f"{label}: {value:.1%}; {interpretation}."
+
+
+def probability_comparison_commentary(model_probability: object, implied_probability: object) -> str:
+    try:
+        model_value = float(model_probability)
+        implied_value = float(implied_probability)
+    except (TypeError, ValueError):
+        return "Sem comparação de probabilidades disponível."
+    if not math.isfinite(model_value) or not math.isfinite(implied_value):
+        return "Sem comparação de probabilidades disponível."
+    difference = (model_value - implied_value) * 100.0
+    direction = "acima" if difference > 0 else "abaixo" if difference < 0 else "igual à"
+    return (
+        f"Modelo {abs(difference):.1f} pp {direction} à probabilidade implícita "
+        "da odd; a diferença não comprova valor."
+    )
+
+
 def _team_form(
     prior: pd.DataFrame,
     team_key: str,

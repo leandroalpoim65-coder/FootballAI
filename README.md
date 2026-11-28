@@ -5,12 +5,18 @@
 Executa `streamlit run app_cloud_v3.py` ou configura esse ficheiro como
 entrada no Streamlit Cloud, com `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN` nos
 secrets. A navegação tem três áreas: **Análise de jogos**, **Agente de odds** e
-**Resultados e validação**. Os antigos painéis deixaram de aparecer, mas os
+**Resultados e validação**. Dentro do agente de odds há também uma vista de
+**Agente de estratégias**. Os antigos painéis deixaram de aparecer, mas os
 dados e scripts históricos não foram apagados.
 
 Na análise, filtra jogos por liga e período e escolhe um encontro para ver os
 mercados e o histórico utilizado. Sem data, hora ou histórico suficiente, o
 jogo não recebe uma estimativa. As médias de golos do modelo não são xG medido.
+As tabelas incluem uma leitura em linguagem simples das probabilidades: se o
+evento é estimado acima, abaixo ou ao nível de 50%, e qual resultado 1X2 é o
+mais provável individualmente. Na vista de odds, a leitura também compara a
+probabilidade do modelo com a probabilidade implícita na odd. São interpretações
+das estimativas, não previsões garantidas; o modelo ainda não está calibrado.
 
 ## Agente de odds
 
@@ -24,6 +30,21 @@ válida, anterior ao jogo e com até 24 horas. São suportados 1X2, ambas marcam
 totais de golos e totais por equipa em linhas de meio golo. Odds podem ser
 medianas de várias casas. Probabilidades não calibradas e valor esperado
 positivo não garantem resultados ou lucro.
+
+### Agente especialista em estratégias
+
+A vista **Agente de estratégias** avalia três regras predefinidas a partir das
+oportunidades guardadas em `goal_model_shadow` e dos resultados já liquidados.
+Separa por data os primeiros 70% para desenvolvimento e os 30% finais para
+holdout; exige pelo menos 50 seleções no desenvolvimento, 30 no holdout e ROI
+positivo nos dois períodos. Só uma estratégia que passe pode filtrar as odds
+atuais, com no máximo uma seleção por jogo. Caso contrário, não apresenta
+seleções.
+
+É um agente determinístico de simulação, não executa apostas nem aprende uma
+estratégia lucrativa. A separação temporal interna não é um teste independente:
+os dados podem ter sido usados em pesquisas anteriores, e o modelo, as odds e
+as amostras têm limitações.
 
 ### Validação histórica exploratória
 

@@ -9,7 +9,16 @@ import streamlit as st
 from libsql_client import create_client_sync
 
 from agent.market_value import rank_market_values, select_research_candidates
-from dashboard_stats import build_over25_support_table, build_retrospective_match_table
+from agent.strategy_advisor import (
+    evaluate_strategies,
+    select_live_opportunities,
+)
+from dashboard_stats import (
+    build_over25_support_table,
+    build_retrospective_match_table,
+    probability_commentary,
+    probability_comparison_commentary,
+)
 from ml.paper_trade import DIVISION_LEAGUE_MAP, LEAGUE_ALIASES, normalize_league
 
 TZ = ZoneInfo("Europe/Lisbon")
@@ -24,17 +33,48 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .block-container {max-width: 1350px; padding-top: 2rem; padding-bottom: 3rem;}
-    [data-testid="stMetric"] {
-        border: 1px solid rgba(128,128,128,.22);
-        border-radius: 12px;
-        padding: .8rem 1rem;
-        background: rgba(128,128,128,.04);
+    .block-container {max-width: 1440px; padding-top: 1.5rem; padding-bottom: 3rem;}
+    [data-testid="stAppViewContainer"] {background: linear-gradient(180deg, rgba(16, 185, 129, .035), transparent 22rem);}
+    [data-testid="stSidebar"] {border-right: 1px solid rgba(128,128,128,.18);}
+    [data-testid="stSidebar"] [data-testid="stMarkdown"] h1 {font-size: 1.25rem;}
+    .hero {
+        position: relative; overflow: hidden; margin: .25rem 0 1.8rem; padding: 1.5rem 1.7rem;
+        border: 1px solid rgba(16,185,129,.28); border-radius: 20px;
+        background: linear-gradient(120deg, rgba(6,78,59,.96), rgba(15,118,110,.92) 58%, rgba(13,148,136,.86));
+        color: #f0fdfa; box-shadow: 0 16px 38px rgba(6,78,59,.14);
     }
-    [data-testid="stMetricValue"] {font-size: 1.5rem;}
+    .hero:after {
+        content: ""; position: absolute; width: 18rem; height: 18rem; right: -5rem; top: -10rem;
+        border: 1px solid rgba(255,255,255,.15); border-radius: 50%;
+        box-shadow: 0 0 0 2rem rgba(255,255,255,.035), 0 0 0 4rem rgba(255,255,255,.025);
+    }
+    .hero-kicker {font-size: .72rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; opacity: .78;}
+    .hero-title {margin: .25rem 0; font-size: clamp(1.8rem, 4vw, 2.5rem); font-weight: 760; letter-spacing: -.04em;}
+    .hero-subtitle {max-width: 44rem; font-size: .98rem; opacity: .88;}
+    h2 {letter-spacing: -.025em;}
+    h3 {letter-spacing: -.015em;}
+    [data-testid="stMetric"] {
+        min-height: 7rem; border: 1px solid rgba(128,128,128,.2);
+        border-radius: 16px; padding: 1rem 1.1rem;
+        background: linear-gradient(145deg, rgba(16,185,129,.09), rgba(128,128,128,.035));
+        box-shadow: 0 6px 18px rgba(0,0,0,.035);
+    }
+    [data-testid="stMetricLabel"] {font-weight: 600;}
+    [data-testid="stMetricValue"] {font-size: 1.55rem; font-weight: 720;}
+    [data-testid="stTabs"] [role="tablist"] {gap: .45rem; border-bottom: 1px solid rgba(128,128,128,.18);}
+    [data-testid="stTabs"] button[role="tab"] {border-radius: 10px 10px 0 0; padding: .65rem 1rem;}
+    [data-testid="stDataFrame"], [data-testid="stTable"] {border: 1px solid rgba(128,128,128,.16); border-radius: 12px; overflow: hidden;}
+    [data-testid="stAlert"] {border-radius: 14px;}
+    [data-testid="stExpander"] {border: 1px solid rgba(128,128,128,.18); border-radius: 12px;}
+    [data-testid="stButton"] button {border-radius: 10px; font-weight: 600; transition: transform .15s ease, box-shadow .15s ease;}
+    [data-testid="stButton"] button:hover {transform: translateY(-1px); box-shadow: 0 6px 14px rgba(0,0,0,.08);}
     @media (max-width: 700px) {
         .block-container {padding: 1rem .75rem 2rem;}
+        .hero {padding: 1.2rem; border-radius: 16px;}
+        [data-testid="stMetric"] {min-height: 6rem; padding: .8rem;}
         [data-testid="stMetricValue"] {font-size: 1.2rem;}
+        [data-testid="stTabs"] [role="tablist"] {gap: .1rem;}
+        [data-testid="stTabs"] button[role="tab"] {padding: .55rem .65rem;}
     }
     </style>
     """,
@@ -217,20 +257,42 @@ def render_match_analysis(fixtures: pd.DataFrame) -> None:
     st.caption("Golos previstos são médias do modelo, não xG medido a partir de remates.")
     result, totals, teams = st.tabs(["Resultado", "Golos", "Equipas"])
     with result:
-        probability_table([
+        result_probabilities = [
             ("Vitória da casa (1)", game["model_home_win_probability"]),
             ("Empate (X)", game["model_draw_probability"]),
             ("Vitória de fora (2)", game["model_away_win_probability"]),
+        ]
+        probability_table([
+            *result_probabilities,
             ("Dupla hipótese 1X", game["model_double_chance_1x_probability"]),
             ("Dupla hipótese 12", game["model_double_chance_12_probability"]),
             ("Dupla hipótese X2", game["model_double_chance_x2_probability"]),
         ])
+        most_likely_result = max(
+            result_probabilities,
+            key=lambda item: float(item[1]),
+        )
+        other_results_probability = 1.0 - float(most_likely_result[1])
+        st.caption(
+            f"Leitura: {most_likely_result[0]} é o resultado isolado mais provável "
+            f"({pct(most_likely_result[1])}); os outros resultados somam "
+            f"{pct(other_results_probability)}."
+        )
     with totals:
         probability_table([
             (f"{side} de {line} golos", game[f"model_{prefix}{code}_probability"])
             for line, code in (("1.5", "15"), ("2.5", "25"), ("3.5", "35"), ("4.5", "45"))
             for side, prefix in (("Mais", "o"), ("Menos", "u"))
         ])
+        st.caption(
+            " · ".join(
+                probability_commentary(
+                    f"Mais de {line}",
+                    game[f"model_o{code}_probability"],
+                )
+                for line, code in (("1.5", "15"), ("2.5", "25"), ("3.5", "35"), ("4.5", "45"))
+            )
+        )
     with teams:
         probability_table([
             ("Ambas marcam · sim", game["model_btts_probability"]),
@@ -240,6 +302,18 @@ def render_match_analysis(fixtures: pd.DataFrame) -> None:
             ("Fora marca pelo menos 1", game["model_away_o05_probability"]),
             ("Fora marca pelo menos 2", game["model_away_o15_probability"]),
         ])
+        st.caption(
+            " · ".join(
+                probability_commentary(label, game[column])
+                for label, column in (
+                    ("Ambas marcam · sim", "model_btts_probability"),
+                    ("Casa marca pelo menos 1", "model_home_o05_probability"),
+                    ("Casa marca pelo menos 2", "model_home_o15_probability"),
+                    ("Fora marca pelo menos 1", "model_away_o05_probability"),
+                    ("Fora marca pelo menos 2", "model_away_o15_probability"),
+                )
+            )
+        )
     with st.expander("Histórico utilizado"):
         st.write(
             f"Últimos jogos gerais: casa {game['home_form_sample']}, fora {game['away_form_sample']}; "
@@ -251,8 +325,9 @@ def render_match_analysis(fixtures: pd.DataFrame) -> None:
             f"(idade à data do encontro: {game['league_history_age_days']} dias)."
         )
     st.caption(
-        "Probabilidades experimentais do modelo Poisson, não calibradas nem garantidas. "
-        "Usam apenas resultados de datas anteriores; não incluem lesões ou notícias."
+        "As probabilidades são estimativas experimentais do modelo Poisson, não calibradas "
+        "nem garantidas. Uma probabilidade de 70% não significa certeza neste jogo; o modelo "
+        "usa resultados anteriores e não inclui lesões ou notícias."
     )
 
 
@@ -263,6 +338,15 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
         "Investigação apenas: o modelo sobrestimou probabilidades em testes históricos. "
         "VE positivo não garante lucro nem é uma recomendação. O agente não coloca apostas."
     )
+    view = st.radio(
+        "Vista",
+        ["Todos os mercados", "Estratégia experimental", "Agente de estratégias"],
+        horizontal=True,
+    )
+    strategy_reports = []
+    if view == "Agente de estratégias":
+        strategy_reports = load_strategy_reports(available_tables)
+        render_strategy_report(strategy_reports)
     if "multi_market_odds" not in available_tables:
         st.info("Ainda não há odds multi-mercado na base de dados.")
         return
@@ -306,13 +390,26 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
     if not opportunities:
         st.info("Não há mercados com histórico e odds recentes suficientes.")
         return
-    view = st.radio("Vista", ["Todos os mercados", "Estratégia experimental"], horizontal=True)
     if view == "Estratégia experimental":
         st.info(
             "Maior VE positivo por jogo, odd até 5, apenas 1X2 e +/-2.5. "
             "A estratégia perdeu nas épocas históricas analisadas e exige as cinco odds."
         )
         candidates = select_research_candidates(opportunities)
+    elif view == "Agente de estratégias":
+        eligible = next(
+            (report for report in strategy_reports if report["eligible"]),
+            None,
+        )
+        if eligible is None:
+            st.info("Sem estratégia aprovada no teste temporal; o agente não seleciona jogos.")
+            return
+        strategy = eligible["strategy"]
+        st.info(f"A aplicar em modo de observação a estratégia **{strategy.name}**.")
+        candidates = [
+            item["selection"]
+            for item in select_live_opportunities(opportunities, strategy)
+        ]
     else:
         positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=False)
         sort_by = st.selectbox("Ordenar por", ["Probabilidade", "Valor esperado"])
@@ -341,6 +438,9 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
             ),
             "Prob. modelo": pct(row["probability"]), "Odd": f"{row['odd']:.2f}",
             "Prob. implícita": pct(row["implied_probability"]), "VE estimado": f"{row['ev']:+.1%}",
+            "Leitura": probability_comparison_commentary(
+                row["probability"], row["implied_probability"]
+            ),
             "Observada (Lisboa)": row["observed_at"].astimezone(TZ).strftime("%d/%m/%Y %H:%M"),
             "Fonte": row["source"], "Casas": row["bookmakers_count"],
         }
@@ -351,6 +451,87 @@ def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]
         "VE = probabilidade × odd − 1. A probabilidade implícita é 1/odd e inclui a margem da casa. "
         "As odds podem ser medianas de várias casas, não uma cotação individual. "
         "Linhas asiáticas inteiras ou fracionadas não são incluídas."
+    )
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_strategy_history() -> pd.DataFrame:
+    columns = query("PRAGMA table_info(goal_model_shadow)")
+    if columns.empty or not {
+        "status", "fixture_date", "fixture_key", "market_values_json",
+        "home_goals", "away_goals",
+    }.issubset(set(columns["name"].astype(str))):
+        return pd.DataFrame()
+    return query(
+        """
+        SELECT id, fixture_key, fixture_date, market_values_json, home_goals, away_goals
+        FROM (
+            SELECT id, fixture_key, fixture_date, market_values_json, home_goals, away_goals
+            FROM goal_model_shadow
+            WHERE status = 'SETTLED'
+              AND market_values_json IS NOT NULL
+              AND home_goals IS NOT NULL AND away_goals IS NOT NULL
+            ORDER BY fixture_date DESC
+            LIMIT 3000
+        )
+        ORDER BY fixture_date, id
+        """
+    )
+
+
+def load_strategy_reports(available_tables: set[str]) -> list[dict]:
+    if "goal_model_shadow" not in available_tables:
+        return []
+    history = load_strategy_history()
+    return evaluate_strategies(history.to_dict("records"))
+
+
+def render_strategy_report(reports: list[dict]) -> None:
+    st.subheader("Agente especialista em estratégias")
+    st.caption(
+        "Compara três regras fixas em dados liquidados: 70% inicial para desenvolvimento e "
+        "30% final como holdout cronológico. No máximo uma seleção por jogo; sem stake real."
+    )
+    if not reports:
+        st.warning(
+            "Não há histórico de odds e resultados liquidados suficiente na tabela "
+            "`goal_model_shadow` para avaliar estratégias."
+        )
+        return
+    display = []
+    for report in reports:
+        strategy = report["strategy"]
+        development, holdout = report["development"], report["holdout"]
+        display.append(
+            {
+                "Estratégia": strategy.name,
+                "Regra": (
+                    f"Prob. ≥ {strategy.min_probability:.0%}; "
+                    f"VE ≥ {strategy.min_ev:.0%}; "
+                    f"odds {strategy.min_odd:.2f}–{strategy.max_odd:.2f}"
+                ),
+                "Seleções treino": development["picks"],
+                "ROI treino": pct(development["roi"]),
+                "Seleções holdout": holdout["picks"],
+                "ROI holdout": pct(holdout["roi"]),
+                "Estado": "Elegível para observação" if report["eligible"] else "Não aprovada",
+            }
+        )
+    st.dataframe(pd.DataFrame(display), width="stretch", hide_index=True)
+    eligible = next((report for report in reports if report["eligible"]), None)
+    if eligible:
+        st.success(
+            f"{eligible['strategy'].name} passou o critério interno e pode filtrar mercados "
+            "atuais em modo de observação."
+        )
+    else:
+        st.warning(
+            "Nenhuma regra passou o critério: mínimo de 50 seleções no desenvolvimento, "
+            "30 no holdout e ROI positivo em ambos. O agente não produz seleções."
+        )
+    st.caption(
+        "Isto é uma triagem experimental, não prova de lucro nem teste independente: "
+        "os dados podem ter sido usados em pesquisas anteriores e odds/modelo têm limitações."
     )
 
 
@@ -414,8 +595,19 @@ def main() -> None:
         st.cache_data.clear()
         st.rerun()
     st.sidebar.caption("Dados e probabilidades para investigação, não recomendações.")
-    st.title("FootballAI")
-    st.caption("O jogo por detrás dos números · Horários de Lisboa")
+    st.markdown(
+        """
+        <div class="hero">
+            <div class="hero-kicker">Análise de futebol · Horários de Lisboa</div>
+            <div class="hero-title">FootballAI</div>
+            <div class="hero-subtitle">
+                Probabilidades, mercados e validação histórica — informação experimental
+                para explorar jogos, não recomendações de apostas.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     try:
         available = tables()
         if "matches" not in available:
@@ -423,14 +615,14 @@ def main() -> None:
             return
         if page == "Resultados e validação":
             render_results()
+        elif page == "Agente de odds":
+            fixtures = load_upcoming() if "upcoming_matches" in available else pd.DataFrame()
+            render_market_value_agent(fixtures, available)
         elif "upcoming_matches" not in available:
             st.info("A tabela de próximos jogos `upcoming_matches` ainda não está disponível.")
         else:
             fixtures = load_upcoming()
-            if page == "Análise de jogos":
-                render_match_analysis(fixtures)
-            else:
-                render_market_value_agent(fixtures, available)
+            render_match_analysis(fixtures)
     except Exception as exc:
         st.error(
             f"Não foi possível carregar os dados ({type(exc).__name__}). "
