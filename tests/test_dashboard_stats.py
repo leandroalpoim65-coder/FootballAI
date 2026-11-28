@@ -4,6 +4,7 @@ import pytest
 from dashboard_stats import (
     build_paper_trade_analysis,
     build_over25_support_table,
+    build_retrospective_match_table,
     build_strategy_fixture_results,
 )
 
@@ -58,6 +59,21 @@ def test_fixture_stats_use_prior_venue_matches_and_novig_market():
     assert stats["most_likely_score"]
     assert 0 <= stats["model_o25_probability"] <= 1
     assert 0 <= stats["model_btts_probability"] <= 1
+    assert stats["model_home_win_probability"] + stats["model_draw_probability"] + stats[
+        "model_away_win_probability"
+    ] == pytest.approx(1.0)
+    assert stats["model_double_chance_1x_probability"] == pytest.approx(
+        stats["model_home_win_probability"] + stats["model_draw_probability"]
+    )
+    for line in ("15", "25", "35"):
+        over = stats[f"model_o{line}_probability"]
+        under = stats[f"model_u{line}_probability"]
+        assert over + under == pytest.approx(1.0)
+        assert 0 <= over <= 1
+    assert stats["model_o15_probability"] >= stats["model_o25_probability"]
+    assert stats["model_o25_probability"] >= stats["model_o35_probability"]
+    assert 0 <= stats["model_home_o05_probability"] <= 1
+    assert 0 <= stats["model_away_o05_probability"] <= 1
     assert stats["model_o25_edge_pp"] == pytest.approx(
         (stats["model_o25_probability"] - 0.5) * 100
     )
@@ -84,6 +100,58 @@ def test_missing_history_returns_null_rates_without_failing():
     assert pd.isna(stats["market_o25_probability"])
     assert stats["stats_suggestion"] == "More pre-match history needed"
     assert pd.isna(stats["model_o25_probability"])
+    assert pd.isna(stats["model_home_win_probability"])
+    assert pd.isna(stats["model_double_chance_1x_probability"])
+    assert pd.isna(stats["model_o15_probability"])
+
+
+def test_retrospective_analysis_compares_predictions_with_final_scores():
+    fixtures = pd.DataFrame(
+        [
+            ("2026-01-10", "League", "Home A", "Away A", 2, 1),
+            ("2026-01-11", "League", "Home B", "Away B", 0, 0),
+        ],
+        columns=[
+            "date",
+            "league",
+            "home_team",
+            "away_team",
+            "home_goals",
+            "away_goals",
+        ],
+    )
+    forecasts = pd.DataFrame(
+        [
+            {
+                "model_home_win_probability": 0.60,
+                "model_draw_probability": 0.25,
+                "model_away_win_probability": 0.15,
+                "model_o25_probability": 0.70,
+                "model_btts_probability": 0.60,
+            },
+            {
+                "model_home_win_probability": 0.20,
+                "model_draw_probability": 0.50,
+                "model_away_win_probability": 0.30,
+                "model_o25_probability": 0.20,
+                "model_btts_probability": 0.10,
+            },
+        ]
+    )
+
+    table, summary = build_retrospective_match_table(fixtures, forecasts)
+
+    assert table["Previsão 1X2"].tolist() == ["1", "X"]
+    assert table["Resultado"].tolist() == ["2-1", "0-0"]
+    assert table["Acertou 1X2"].tolist() == ["Sim", "Sim"]
+    assert summary["matches"] == 2
+    assert summary["rated_1x2"] == 2
+    assert summary["rated_over25"] == 2
+    assert summary["rated_btts"] == 2
+    assert summary["1x2_accuracy"] == pytest.approx(1.0)
+    assert summary["1x2_brier_score"] == pytest.approx(0.3125)
+    assert summary["over25_brier_score"] == pytest.approx(0.065)
+    assert summary["btts_brier_score"] == pytest.approx(0.085)
 
 
 def test_source_league_and_team_aliases_link_to_historical_matches():

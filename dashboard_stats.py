@@ -213,9 +213,23 @@ def _build_goal_preview(
         "most_likely_score": None,
         "model_o25_probability": None,
         "model_btts_probability": None,
+        "model_btts_no_probability": None,
         "model_home_win_probability": None,
         "model_draw_probability": None,
         "model_away_win_probability": None,
+        "model_double_chance_1x_probability": None,
+        "model_double_chance_12_probability": None,
+        "model_double_chance_x2_probability": None,
+        **{
+            f"model_{side}{line.replace('.', '')}_probability": None
+            for side in ("o", "u")
+            for line in ("0.5", "1.5", "2.5", "3.5", "4.5")
+        },
+        **{
+            f"model_{team}_o{line.replace('.', '')}_probability": None
+            for team in ("home", "away")
+            for line in ("0.5", "1.5")
+        },
         "stats_suggestion": "More pre-match history needed",
     }
     if (
@@ -255,6 +269,23 @@ def _build_goal_preview(
         suggestion = "No clear totals lean"
 
     top_score = projection["top_scores"][0]
+    match_result = projection["match_result"]
+    market_probabilities = {
+        f"model_{side}{line.replace('.', '')}_probability": float(
+            projection["totals"][line][direction]
+        )
+        for line in ("0.5", "1.5", "2.5", "3.5", "4.5")
+        for side, direction in (("o", "over"), ("u", "under"))
+    }
+    market_probabilities.update(
+        {
+            f"model_{team}_o{line.replace('.', '')}_probability": float(
+                projection["team_totals"][team][line]["over"]
+            )
+            for team in ("home", "away")
+            for line in ("0.5", "1.5")
+        }
+    )
     return {
         "expected_home_goals": lambda_home,
         "expected_away_goals": lambda_away,
@@ -263,11 +294,151 @@ def _build_goal_preview(
         ),
         "model_o25_probability": over_probability,
         "model_btts_probability": float(projection["btts"]["yes"]),
-        "model_home_win_probability": float(projection["match_result"]["home"]),
-        "model_draw_probability": float(projection["match_result"]["draw"]),
-        "model_away_win_probability": float(projection["match_result"]["away"]),
+        "model_btts_no_probability": float(projection["btts"]["no"]),
+        "model_home_win_probability": float(match_result["home"]),
+        "model_draw_probability": float(match_result["draw"]),
+        "model_away_win_probability": float(match_result["away"]),
+        "model_double_chance_1x_probability": float(
+            match_result["home"] + match_result["draw"]
+        ),
+        "model_double_chance_12_probability": float(
+            match_result["home"] + match_result["away"]
+        ),
+        "model_double_chance_x2_probability": float(
+            match_result["draw"] + match_result["away"]
+        ),
+        **market_probabilities,
         "stats_suggestion": suggestion,
     }
+
+
+def build_retrospective_match_table(
+    fixtures: pd.DataFrame,
+    forecasts: pd.DataFrame,
+) -> tuple[pd.DataFrame, dict[str, float | int | None]]:
+    required_fixture_columns = {
+        "date",
+        "league",
+        "home_team",
+        "away_team",
+        "home_goals",
+        "away_goals",
+    }
+    missing = required_fixture_columns - set(fixtures.columns)
+    if missing:
+        raise ValueError(
+            f"Completed fixtures are missing columns: {', '.join(sorted(missing))}"
+        )
+    if len(fixtures) != len(forecasts):
+        raise ValueError("Fixture and forecast row counts must match.")
+
+    fixture_rows = fixtures.reset_index(drop=True).copy()
+    forecast_rows = forecasts.reset_index(drop=True).copy()
+    fixture_rows["home_goals"] = pd.to_numeric(
+        fixture_rows["home_goals"], errors="coerce"
+    )
+    fixture_rows["away_goals"] = pd.to_numeric(
+        fixture_rows["away_goals"], errors="coerce"
+    )
+    if fixture_rows[["home_goals", "away_goals"]].isna().any().any():
+        raise ValueError("Retrospective fixtures must have completed scores.")
+
+    probability_columns = [
+        "model_home_win_probability",
+        "model_draw_probability",
+        "model_away_win_probability",
+    ]
+    forecast_probabilities = forecast_rows[probability_columns].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    output = []
+    actual_results = []
+    predicted_results = []
+    one_x_two_briers = []
+    over25_briers = []
+    btts_briers = []
+    outcome_by_probability = {
+        "model_home_win_probability": "1",
+        "model_draw_probability": "X",
+        "model_away_win_probability": "2",
+    }
+
+    for index, fixture in fixture_rows.iterrows():
+        home_goals = int(fixture["home_goals"])
+        away_goals = int(fixture["away_goals"])
+        total_goals = home_goals + away_goals
+        actual_result = "1" if home_goals > away_goals else (
+            "2" if home_goals < away_goals else "X"
+        )
+        probabilities = forecast_probabilities.iloc[index]
+        has_1x2_forecast = probabilities.notna().all()
+        predicted_result = (
+            outcome_by_probability[str(probabilities.idxmax())]
+            if has_1x2_forecast
+            else None
+        )
+        actual_index = {"1": 0, "X": 1, "2": 2}[actual_result]
+        probability_values = probabilities.to_numpy(dtype=float)
+        if has_1x2_forecast:
+            target = np.zeros(3)
+            target[actual_index] = 1.0
+            one_x_two_briers.append(float(np.square(probability_values - target).sum()))
+            actual_results.append(actual_result)
+            predicted_results.append(predicted_result)
+
+        over25_probability = pd.to_numeric(
+            pd.Series([forecast_rows.iloc[index].get("model_o25_probability")]),
+            errors="coerce",
+        ).iloc[0]
+        btts_probability = pd.to_numeric(
+            pd.Series([forecast_rows.iloc[index].get("model_btts_probability")]),
+            errors="coerce",
+        ).iloc[0]
+        btts_result = int(home_goals > 0 and away_goals > 0)
+        if pd.notna(over25_probability):
+            over25_briers.append(
+                float(over25_probability - int(total_goals > 2.5)) ** 2
+            )
+        if pd.notna(btts_probability):
+            btts_briers.append(float(btts_probability - btts_result) ** 2)
+
+        output.append(
+            {
+                "Data": pd.to_datetime(fixture["date"], errors="coerce").strftime("%d/%m/%Y"),
+                "Liga": fixture["league"],
+                "Jogo": f"{fixture['home_team']} vs {fixture['away_team']}",
+                "Resultado": f"{home_goals}-{away_goals}",
+                "Previsão 1X2": predicted_result or "—",
+                "P(1/X/2)": (
+                    " / ".join(f"{value:.0%}" for value in probability_values)
+                    if has_1x2_forecast
+                    else "—"
+                ),
+                "Acertou 1X2": (
+                    "Sim" if predicted_result == actual_result else "Não"
+                ) if has_1x2_forecast else "—",
+                "P(+2.5)": f"{over25_probability:.0%}" if pd.notna(over25_probability) else "—",
+                "+2.5 real": "Sim" if total_goals > 2.5 else "Não",
+                "P(Ambas marcam)": f"{btts_probability:.0%}" if pd.notna(btts_probability) else "—",
+                "Ambas marcam real": "Sim" if btts_result else "Não",
+            }
+        )
+
+    summary = {
+        "matches": len(fixture_rows),
+        "rated_1x2": len(predicted_results),
+        "rated_over25": len(over25_briers),
+        "rated_btts": len(btts_briers),
+        "1x2_accuracy": (
+            float(np.mean(np.array(actual_results) == np.array(predicted_results)))
+            if predicted_results
+            else None
+        ),
+        "1x2_brier_score": float(np.mean(one_x_two_briers)) if one_x_two_briers else None,
+        "over25_brier_score": float(np.mean(over25_briers)) if over25_briers else None,
+        "btts_brier_score": float(np.mean(btts_briers)) if btts_briers else None,
+    }
+    return pd.DataFrame(output), summary
 
 
 def build_strategy_fixture_results(

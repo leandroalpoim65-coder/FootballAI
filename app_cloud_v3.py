@@ -19,7 +19,11 @@ from dashboard_assistant import (
     signal_candidates,
     to_json_records,
 )
-from dashboard_stats import build_over25_support_table, build_strategy_fixture_results
+from dashboard_stats import (
+    build_over25_support_table,
+    build_retrospective_match_table,
+    build_strategy_fixture_results,
+)
 from ml.paper_trade import normalize_league
 
 TZ = ZoneInfo("Europe/Lisbon")
@@ -37,7 +41,7 @@ STRATEGY_LAB_FIXTURES_TABLE = "strategy_lab_selected_fixtures"
 THRESHOLD = 0.55
 SHADOW = [0.40, 0.45, 0.50, 0.525, 0.55]
 
-st.set_page_config(page_title="FootballAI Cloud", page_icon="⚽", layout="wide")
+st.set_page_config(page_title="FootballAI | Análise de Jogos", page_icon="⚽", layout="wide")
 st.markdown(
     """
     <style>
@@ -164,7 +168,7 @@ def support_column(stats: pd.DataFrame, column: str) -> pd.Series:
     return pd.Series(pd.NA, index=stats.index)
 
 
-def render_over25_support(fixtures: pd.DataFrame) -> None:
+def render_match_analysis(fixtures: pd.DataFrame) -> None:
     if fixtures.empty:
         st.info("No upcoming fixtures to preview.")
         return
@@ -178,6 +182,64 @@ def render_over25_support(fixtures: pd.DataFrame) -> None:
         if pd.isna(scored) or pd.isna(conceded):
             return f"— ({sample})"
         return f"{scored:.2f}/{conceded:.2f} ({sample})"
+
+    match_analysis = pd.DataFrame(
+        {
+            "Data": pd.to_datetime(stats["date"], errors="coerce").dt.strftime("%d/%m/%Y"),
+            "Hora": stats["time"].fillna("—"),
+            "Liga": stats["league"],
+            "Jogo": stats["home_team"].astype(str) + " vs " + stats["away_team"].astype(str),
+            "xG casa/fora": [
+                f"{home:.2f} / {away:.2f}" if pd.notna(home) and pd.notna(away) else "—"
+                for home, away in zip(
+                    stats["expected_home_goals"],
+                    stats["expected_away_goals"],
+                )
+            ],
+            "Resultado provável": stats["most_likely_score"].fillna("—"),
+            "1": stats["model_home_win_probability"].map(pct),
+            "X": stats["model_draw_probability"].map(pct),
+            "2": stats["model_away_win_probability"].map(pct),
+            "1X": stats["model_double_chance_1x_probability"].map(pct),
+            "12": stats["model_double_chance_12_probability"].map(pct),
+            "X2": stats["model_double_chance_x2_probability"].map(pct),
+            "Ambas marcam: sim/não": [
+                f"{yes:.0%} / {no:.0%}" if pd.notna(yes) and pd.notna(no) else "—"
+                for yes, no in zip(
+                    stats["model_btts_probability"],
+                    stats["model_btts_no_probability"],
+                )
+            ],
+            "Total 1.5: + / −": [
+                f"{over:.0%} / {under:.0%}" if pd.notna(over) and pd.notna(under) else "—"
+                for over, under in zip(stats["model_o15_probability"], stats["model_u15_probability"])
+            ],
+            "Total 2.5: + / −": [
+                f"{over:.0%} / {under:.0%}" if pd.notna(over) and pd.notna(under) else "—"
+                for over, under in zip(stats["model_o25_probability"], stats["model_u25_probability"])
+            ],
+            "Total 3.5: + / −": [
+                f"{over:.0%} / {under:.0%}" if pd.notna(over) and pd.notna(under) else "—"
+                for over, under in zip(stats["model_o35_probability"], stats["model_u35_probability"])
+            ],
+            "Total 4.5: + / −": [
+                f"{over:.0%} / {under:.0%}" if pd.notna(over) and pd.notna(under) else "—"
+                for over, under in zip(stats["model_o45_probability"], stats["model_u45_probability"])
+            ],
+            "Casa +0.5": stats["model_home_o05_probability"].map(pct),
+            "Casa +1.5": stats["model_home_o15_probability"].map(pct),
+            "Fora +0.5": stats["model_away_o05_probability"].map(pct),
+            "Fora +1.5": stats["model_away_o15_probability"].map(pct),
+        }
+    )
+    st.subheader("Probabilidades estimadas por mercado")
+    st.dataframe(match_analysis, width="stretch", hide_index=True)
+    st.caption(
+        "1/X/2 = vitória da equipa da casa/empate/vitória visitante; 1X, 12 e X2 = dupla hipótese. "
+        "As percentagens são estimativas do modelo Poisson experimental, baseadas em jogos anteriores "
+        "à data do encontro. Não são probabilidades calibradas nem garantias; jogos sem histórico "
+        "suficiente ficam sem classificação."
+    )
 
     display = pd.DataFrame(
         {
@@ -275,13 +337,73 @@ def render_over25_support(fixtures: pd.DataFrame) -> None:
             "Stats-based suggestion": stats["stats_suggestion"],
         }
     )
-    st.dataframe(display, width="stretch", hide_index=True)
+    with st.expander("Ver forma recente e contexto do mercado de golos"):
+        st.dataframe(display, width="stretch", hide_index=True)
+        st.caption(
+            "Forma recente: últimos cinco jogos gerais e últimos cinco jogos em casa/fora; "
+            "histórico da liga: até 50 jogos anteriores ao pontapé de saída. A diferença modelo-mercado "
+            "é em pontos percentuais, não representa lucro esperado. A sugestão estatística não é uma "
+            "recomendação de aposta."
+        )
+
+
+def render_retrospective_analysis(days: int, limit: int) -> None:
+    cutoff = (
+        pd.Timestamp.now(tz=TZ).date() - pd.Timedelta(days=days)
+    ).strftime("%Y-%m-%d")
+    fixtures = query(
+        """
+        SELECT date, league, home_team, away_team, home_goals, away_goals
+        FROM matches
+        WHERE date >= ?
+          AND home_goals IS NOT NULL
+          AND away_goals IS NOT NULL
+        ORDER BY date DESC, league, home_team
+        LIMIT ?
+        """,
+        (cutoff, limit),
+    )
+    if fixtures.empty:
+        st.info("Não há resultados concluídos no período escolhido.")
+        return
+
+    forecasts = load_fixture_support(fixtures)
+    if forecasts.empty:
+        st.info("Não foi possível gerar previsões para os jogos selecionados.")
+        return
+    table, summary = build_retrospective_match_table(fixtures, forecasts)
+
+    metrics = st.columns(5)
+    metrics[0].metric("Jogos com resultado", summary["matches"])
+    metrics[1].metric(
+        "Previsões 1X2 avaliadas",
+        summary["rated_1x2"],
+    )
+    metrics[2].metric(
+        "Acerto 1X2 (resultado mais provável)",
+        pct(summary["1x2_accuracy"]),
+    )
+    metrics[3].metric(
+        "Brier +2.5 (menor é melhor)",
+        f"{summary['over25_brier_score']:.3f}"
+        if summary["over25_brier_score"] is not None
+        else "—",
+        delta=f"{summary['rated_over25']} jogos",
+    )
+    metrics[4].metric(
+        "Brier ambas marcam",
+        f"{summary['btts_brier_score']:.3f}"
+        if summary["btts_brier_score"] is not None
+        else "—",
+        delta=f"{summary['rated_btts']} jogos",
+    )
+    st.dataframe(table, width="stretch", hide_index=True)
     st.caption(
-        "Preview uses the teams' last five matches, last five home/away matches, and up to 50 prior league matches, "
-        "all strictly before kickoff. Projected score and probabilities come from the experimental Poisson goal model. "
-        "Model-market edge is probability-point difference, not expected profit. The totals suggestion is a statistical "
-        "lean, not a validated betting recommendation or ROI guarantee; "
-        "games without enough history are left unrated."
+        "Cada previsão usa apenas jogos de datas anteriores ao encontro analisado; "
+        "resultados do mesmo dia são excluídos para evitar fuga de informação. "
+        "O acerto 1X2 compara o resultado real com a opção de maior probabilidade. "
+        "Brier score mede a qualidade das probabilidades (0 é perfeito); amostras pequenas "
+        "não validam o modelo nem garantem desempenho futuro."
     )
 
 
@@ -942,7 +1064,7 @@ def render_strategy_lab_fixture_results(
         st.caption(
             "All current upcoming fixtures are tracked here and remain listed after kickoff for result updates."
         )
-    render_over25_support(all_future.head(20))
+    render_match_analysis(all_future.head(20))
 
 
 def render_strategy_lab(upcoming_df: pd.DataFrame) -> None:
@@ -1344,7 +1466,7 @@ history = query("SELECT COUNT(*) total_matches, COUNT(DISTINCT league) total_lea
 st.sidebar.title("⚽ FootballAI")
 page = st.sidebar.radio(
     "Navigation",
-    ["🏠 Overview", "🎯 Signals", "🧾 Paper Trades", "📅 Upcoming Matches", "📈 CLV & Performance", "🧪 Strategy Lab", "🤖 AI Assistant", "⚙️ System Status"],
+    ["🏠 Overview", "📊 Análise de Jogos", "🧪 Resultados & Validação", "🎯 Signals", "🧾 Paper Trades", "📈 CLV & Performance", "🧪 Strategy Lab", "🤖 AI Assistant", "⚙️ System Status"],
     label_visibility="visible",
 )
 unit_value = st.sidebar.number_input("Value per unit (€)", 1.0, 1000.0, 10.0, 1.0)
@@ -1361,10 +1483,20 @@ if selected:
     if len(uv):
         uv = uv[uv["league"].isin(selected)]
 
-st.title("⚽ FootballAI Cloud")
-st.caption("Paper trading, odds, results, and CLV — with source quality separated from the model signal.")
+st.title("⚽ FootballAI — Análise de Jogos")
+st.caption("Probabilidades estimadas em vários mercados, forma recente e contexto dos encontros.")
 
 if page == "🏠 Overview":
+    st.subheader("📊 Próximos jogos")
+    overview_future = uv[
+        uv.get("minutes_to_kickoff", pd.Series(np.nan, index=uv.index)) >= 0
+    ].head(20)
+    if overview_future.empty:
+        st.info("Não há jogos futuros disponíveis no feed atual.")
+    else:
+        render_match_analysis(overview_future)
+
+    st.subheader("📈 Atividade de paper trading")
     if pv.empty:
         st.info("There are no paper trades yet.")
     else:
@@ -1384,12 +1516,8 @@ if page == "🏠 Overview":
         c[2].metric("Signal profit", units(profit), euros(profit, unit_value))
         c[3].metric("Signal ROI", pct(profit / stake if stake > 0 else np.nan))
 
-        st.subheader("🎯 Most recent signals")
+        st.subheader("🎯 Sinais registados")
         st.dataframe(paper_table(signals.head(8)), use_container_width=True, hide_index=True)
-
-        st.subheader("📅 Upcoming matches")
-        future = uv[uv.get("minutes_to_kickoff", pd.Series(np.nan, index=uv.index)) >= 0].head(10)
-        st.dataframe(upcoming_table(future), use_container_width=True, hide_index=True)
 
 elif page == "🎯 Signals":
     st.subheader("🎯 Real model signals")
@@ -1423,16 +1551,28 @@ elif page == "🧾 Paper Trades":
     st.caption(f"{len(shown)} records.")
     st.dataframe(paper_table(shown), use_container_width=True, hide_index=True)
 
-elif page == "📅 Upcoming Matches":
-    st.subheader("📅 Upcoming matches")
+elif page == "📊 Análise de Jogos":
+    st.subheader("📊 Análise de jogos")
     future = uv[uv.get("minutes_to_kickoff", pd.Series(np.nan, index=uv.index)) >= 0].copy()
-    horizon = st.selectbox("Horizon", ["All", "24 hours", "3 days", "7 days"])
-    limits = {"24 hours": 1440, "3 days": 4320, "7 days": 10080}
+    horizon = st.selectbox("Horizonte", ["Todos", "24 horas", "3 dias", "7 dias"])
+    limits = {"24 horas": 1440, "3 dias": 4320, "7 dias": 10080}
     if horizon in limits:
         future = future[future["minutes_to_kickoff"] <= limits[horizon]]
-    st.dataframe(upcoming_table(future), use_container_width=True, hide_index=True)
-    st.subheader("Stats-based match preview and suggestion")
-    render_over25_support(future.head(20))
+    if future.empty:
+        st.info("Não há jogos futuros disponíveis para análise.")
+    else:
+        render_match_analysis(future.head(50))
+
+elif page == "🧪 Resultados & Validação":
+    st.subheader("🧪 Validação retrospetiva")
+    st.caption(
+        "Compara previsões feitas a partir do histórico disponível antes de cada jogo "
+        "com os resultados finais registados."
+    )
+    period = st.selectbox("Período", ["30 dias", "90 dias", "1 ano"])
+    days = {"30 dias": 30, "90 dias": 90, "1 ano": 365}[period]
+    limit = st.selectbox("Número máximo de jogos", [10, 25, 50, 100], index=1)
+    render_retrospective_analysis(days, limit)
 
 elif page == "📈 CLV & Performance":
     st.subheader("📈 CLV & Performance")
