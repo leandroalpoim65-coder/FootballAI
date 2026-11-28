@@ -72,3 +72,31 @@ python research_market_value.py \
   --development2 E0_2425.csv E1_2425.csv \
   --evaluation E0_2526.csv E1_2526.csv
 ```
+
+### Pesquisa adicional de estratégias
+
+Uma pesquisa exploratória em três divisões inglesas testou 192 variantes de
+Poisson, regressão à média da liga, mistura com probabilidades de mercado,
+limite de odds, VE mínimo e mercados individuais. A escolha foi feita pelo
+melhor retorno na pior época de 2023/24 a 2025/26, com pelo menos 80 seleções
+por época. Nenhuma das 160 variantes elegíveis teve lucro nas três épocas.
+
+A melhor foi +2.5 com VE positivo, odd até 3 e modelo Poisson original:
+-2,46%, -3,42% e -2,98% nas três épocas de seleção. Em 2026/27 até ao início
+de novembro, teve -4,19% em 141 seleções. Este teste posterior é pequeno; as
+épocas anteriores também já tinham sido exploradas, e testar muitas variantes
+aumenta o risco de encontrar lucro por acaso. Não se alterou a estratégia
+existente por causa destes resultados.
+
+Para repetir, coloca os ficheiros football-data `E0_2223.csv` até
+`E0_2627.csv`, e os equivalentes `E1` e `E2`, no mesmo diretório:
+
+```bash
+python research_alternative_strategies.py CAMINHO_DOS_CSV
+```
+
+O script usa os nomes das equipas dos CSV sem normalização de aliases, ordena
+empates de data pela ordem dos ficheiros e usa apenas jogos de datas anteriores.
+Assim, é uma aproximação independente e pode diferir ligeiramente da dashboard.
+As odds são históricas de uma casa, sem hora exata de observação, não as odds
+medianas do feed atual.
