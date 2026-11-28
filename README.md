@@ -100,3 +100,41 @@ empates de data pela ordem dos ficheiros e usa apenas jogos de datas anteriores.
 Assim, é uma aproximação independente e pode diferir ligeiramente da dashboard.
 As odds são históricas de uma casa, sem hora exata de observação, não as odds
 medianas do feed atual.
+
+### Comparação de odds entre casas
+
+Uma pesquisa separada testou 96 regras usando a odd inicial Bet365 e uma
+probabilidade de referência calculada a partir das odds médias sem margem de
+cada mercado. As regras variaram o mercado, o limite de odd e o VE mínimo,
+escolhendo no máximo uma seleção por jogo. A seleção maximizou o pior ROI nas
+três épocas inglesas 2023/24–2025/26, com pelo menos 40 seleções por época:
+apenas 4 variantes cumpriram esse mínimo.
+
+A melhor regra selecionou a opção 1X2 com maior VE positivo e odd até 10.
+As três épocas de seleção deram +3,67% (217 seleções), +15,09% (116) e
++29,30% (74). Em quatro ligas europeias diferentes em 2025/26, deu +5,52%
+em 112 seleções; em 2026/27 nas três divisões inglesas, até ao início de
+novembro, deu -77,32% em 28 seleções. Um bootstrap simples para o ROI dessas
+duas amostras dá, respetivamente, intervalos aproximados de -36,3% a +46,3%
+e -100% a -43,0%; não corrigem a seleção entre variantes nem dependências.
+
+O CLV médio observado na amostra europeia foi +5,84% e na amostra inglesa
+posterior +5,69%, calculado como odd inicial / odd de fecho - 1. O CLV não
+garante lucro. A média pode incluir a própria Bet365; a hora exata de cada
+odd e a disponibilidade simultânea das cotações não foram verificadas.
+Custos, limites, apostas rejeitadas e restrições não foram simulados. A amostra
+inglesa de 2026/27 já foi usada noutra pesquisa, e as ligas europeias são
+uma verificação transversal, não temporal. Nada demonstra lucro consistente.
+
+O feed atual guarda odds medianas, não uma cotação individual por casa, pelo
+que esta regra **não foi ligada ao agente**. A pesquisa é reproduzível com
+CSV football-data locais e apenas a biblioteca padrão:
+
+```bash
+python research_market_consensus.py \
+  --dev1 E0_2324.csv E1_2324.csv E2_2324.csv \
+  --dev2 E0_2425.csv E1_2425.csv E2_2425.csv \
+  --dev3 E0_2526.csv E1_2526.csv E2_2526.csv \
+  --later E0_2627.csv E1_2627.csv E2_2627.csv \
+  --other D1_2526.csv F1_2526.csv I1_2526.csv SP1_2526.csv
+```
