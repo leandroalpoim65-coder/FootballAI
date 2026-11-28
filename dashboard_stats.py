@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from ml.goal_model import estimate_lambdas_from_features, project_match_from_lambdas
-from ml.paper_trade import normalize_league, normalize_team
+from ml.paper_trade import DIVISION_LEAGUE_MAP, normalize_league, normalize_team
 
 MIN_TEAM_HISTORY = 3
 MIN_LEAGUE_HISTORY = 10
@@ -155,6 +155,10 @@ def build_over25_support_table(
 
 
 def _canonical_league(value: object) -> str:
+    if value is not None and not pd.isna(value):
+        division = str(value).strip().upper()
+        if division in DIVISION_LEAGUE_MAP:
+            return DIVISION_LEAGUE_MAP[division]
     normalized = normalize_league(value)
     if normalized is not None:
         return str(normalized).strip()

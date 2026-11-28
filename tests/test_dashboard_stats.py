@@ -105,6 +105,22 @@ def test_missing_history_returns_null_rates_without_failing():
     assert pd.isna(stats["model_o15_probability"])
 
 
+def test_division_codes_match_canonical_historical_leagues():
+    upcoming = pd.DataFrame(
+        [{"date": "2026-01-10", "league": "E0", "home_team": "Home", "away_team": "Away"}]
+    )
+    historical = pd.DataFrame(
+        [("2026-01-01", "England", "Home", "Away", 2, 1)],
+        columns=["date", "league", "home_team", "away_team", "home_goals", "away_goals"],
+    )
+
+    stats = build_over25_support_table(upcoming, historical).iloc[0]
+
+    assert stats["home_sample"] == 1
+    assert stats["away_sample"] == 1
+    assert stats["league_sample"] == 1
+
+
 def test_retrospective_analysis_compares_predictions_with_final_scores():
     fixtures = pd.DataFrame(
         [

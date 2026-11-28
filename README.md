@@ -1,5 +1,17 @@
 # FootballAI
 
+## Dashboard
+
+Executa `streamlit run app_cloud_v3.py` ou configura esse ficheiro como
+entrada no Streamlit Cloud, com `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN` nos
+secrets. A navegação tem três áreas: **Análise de jogos**, **Agente de odds** e
+**Resultados e validação**. Os antigos painéis deixaram de aparecer, mas os
+dados e scripts históricos não foram apagados.
+
+Na análise, filtra jogos por liga e período e escolhe um encontro para ver os
+mercados e o histórico utilizado. Sem data, hora ou histórico suficiente, o
+jogo não recebe uma estimativa. As médias de golos do modelo não são xG medido.
+
 ## Agente de odds
 
 Na dashboard `app_cloud_v3.py`, a página **Agente de Odds** compara as
