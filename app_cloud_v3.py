@@ -12,6 +12,7 @@ import streamlit as st
 from libsql_client import create_client_sync
 from sklearn.metrics import roc_auc_score
 
+from agent.market_value import rank_market_values
 from dashboard_assistant import (
     AssistantProviderError,
     match_open_trades,
@@ -404,6 +405,114 @@ def render_retrospective_analysis(days: int, limit: int) -> None:
         "O acerto 1X2 compara o resultado real com a opção de maior probabilidade. "
         "Brier score mede a qualidade das probabilidades (0 é perfeito); amostras pequenas "
         "não validam o modelo nem garantem desempenho futuro."
+    )
+
+
+def render_market_value_agent(fixtures: pd.DataFrame, available_tables: set[str]) -> None:
+    st.caption(
+        "Compara a probabilidade do modelo com a odd decimal. O valor esperado (VE) "
+        "estimado é probabilidade × odd − 1; probabilidade mais alta não significa maior valor."
+    )
+    st.warning(
+        "Análise experimental, não calibrada: VE positivo não garante lucro. "
+        "O agente não coloca apostas nem gere dinheiro."
+    )
+    if "matches" not in available_tables:
+        st.info("A tabela de histórico de jogos não está disponível.")
+        return
+    if "multi_market_odds" not in available_tables:
+        st.info("Ainda não há odds multi-mercado na base de dados.")
+        return
+    if fixtures.empty:
+        st.info("Não há jogos futuros disponíveis.")
+        return
+
+    fixtures = fixtures.sort_values("fixture_datetime").head(50).copy()
+    if "fixture_key" not in fixtures.columns:
+        st.error("O feed de jogos não contém o identificador necessário para ligar as odds.")
+        return
+    forecasts = load_fixture_support(fixtures)
+    if forecasts.empty:
+        st.info("Não há histórico suficiente para analisar estes jogos.")
+        return
+    odds = query(
+        """
+        SELECT fixture_key, market, selection, line, current_odd,
+               current_observed_at, current_source, current_bookmakers_count
+        FROM multi_market_odds
+        WHERE fixture_date >= ? AND fixture_date <= ?
+        """,
+        (str(fixtures["date"].min()), str(fixtures["date"].max())),
+    )
+    if odds.empty:
+        st.info("Não há odds registadas para os jogos no período selecionado.")
+        return
+    opportunities, summary = rank_market_values(
+        fixtures.to_dict("records"),
+        forecasts.to_dict("records"),
+        odds.loc[odds["fixture_key"].isin(fixtures["fixture_key"])].to_dict("records"),
+        now=datetime.now(timezone.utc),
+    )
+    st.caption(
+        f"Até 50 jogos próximos analisados; {summary['no_history']} sem histórico ou identificador "
+        f"válido. {summary['excluded_odds']} odds excluídas por histórico, idade, horário "
+        "ou mercado não suportado. Apenas odds observadas nas últimas 24 horas e antes do jogo."
+    )
+    if not opportunities:
+        st.info("Não há mercados com histórico e odds recentes suficientes para análise.")
+        return
+
+    positive_only = st.checkbox("Mostrar apenas VE estimado positivo", value=True)
+    sort_by = st.selectbox("Ordenar por", ["Valor esperado", "Probabilidade"])
+    candidates = [
+        row for row in opportunities if not positive_only or row["ev"] > 0
+    ]
+    if sort_by == "Probabilidade":
+        candidates.sort(key=lambda row: (-row["probability"], -row["ev"]))
+    if not candidates:
+        st.info("Nenhum mercado apresenta VE estimado positivo. Desative o filtro para ver os restantes.")
+        return
+
+    market_names = {
+        "h2h": "Resultado 1X2",
+        "btts": "Ambas marcam",
+        "totals": "Total de golos",
+        "team_total_home": "Golos da casa",
+        "team_total_away": "Golos de fora",
+    }
+    selections = {
+        "home": "Casa", "draw": "Empate", "away": "Fora",
+        "yes": "Sim", "no": "Não", "over": "Mais de", "under": "Menos de",
+    }
+    display = pd.DataFrame(
+        [
+            {
+                "Data": row["date"],
+                "Hora Lisboa": row["time"],
+                "Liga": row["league"],
+                "Jogo": f"{row['home_team']} vs {row['away_team']}",
+                "Mercado": market_names[row["market"]],
+                "Seleção": selections[row["selection"]] + (
+                    f" {row['line']:.1f}"
+                    if row["market"] in {"totals", "team_total_home", "team_total_away"}
+                    else ""
+                ),
+                "Prob. modelo": pct(row["probability"]),
+                "Odd": f"{row['odd']:.2f}",
+                "Prob. implícita": pct(row["implied_probability"]),
+                "VE estimado": f"{row['ev']:+.1%}",
+                "Observada (Lisboa)": row["observed_at"].astimezone(TZ).strftime("%d/%m %H:%M"),
+                "Fonte": row["source"],
+                "Casas": row["bookmakers_count"],
+            }
+            for row in candidates
+        ]
+    )
+    st.dataframe(display, width="stretch", hide_index=True)
+    st.caption(
+        "A probabilidade implícita é 1/odd e inclui a margem da casa. As odds do feed podem "
+        "ser medianas de várias casas e não uma odd individual disponível para aposta. "
+        "Linhas asiáticas inteiras ou fracionadas não são incluídas."
     )
 
 
@@ -1466,7 +1575,7 @@ history = query("SELECT COUNT(*) total_matches, COUNT(DISTINCT league) total_lea
 st.sidebar.title("⚽ FootballAI")
 page = st.sidebar.radio(
     "Navigation",
-    ["🏠 Overview", "📊 Análise de Jogos", "🧪 Resultados & Validação", "🎯 Signals", "🧾 Paper Trades", "📈 CLV & Performance", "🧪 Strategy Lab", "🤖 AI Assistant", "⚙️ System Status"],
+    ["🏠 Overview", "📊 Análise de Jogos", "🤖 Agente de Odds", "🧪 Resultados & Validação", "🎯 Signals", "🧾 Paper Trades", "📈 CLV & Performance", "🧪 Strategy Lab", "🤖 AI Assistant", "⚙️ System Status"],
     label_visibility="visible",
 )
 unit_value = st.sidebar.number_input("Value per unit (€)", 1.0, 1000.0, 10.0, 1.0)
@@ -1573,6 +1682,11 @@ elif page == "🧪 Resultados & Validação":
     days = {"30 dias": 30, "90 dias": 90, "1 ano": 365}[period]
     limit = st.selectbox("Número máximo de jogos", [10, 25, 50, 100], index=1)
     render_retrospective_analysis(days, limit)
+
+elif page == "🤖 Agente de Odds":
+    st.subheader("🤖 Agente de probabilidades e odds")
+    future = uv[uv.get("minutes_to_kickoff", pd.Series(np.nan, index=uv.index)) > 0]
+    render_market_value_agent(future, tabs)
 
 elif page == "📈 CLV & Performance":
     st.subheader("📈 CLV & Performance")
