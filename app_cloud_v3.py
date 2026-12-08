@@ -264,7 +264,8 @@ def render_match_analysis(fixtures: pd.DataFrame) -> None:
     if pd.isna(game["expected_home_goals"]):
         st.warning(
             "Histórico insuficiente para estimar probabilidades. São necessários pelo menos "
-            "3 jogos recentes de cada equipa e em casa/fora, e 10 jogos da liga."
+            "3 jogos recentes de cada equipa e 10 jogos da liga. Se houver menos jogos no "
+            "estádio relevante, o modelo usa a forma geral da equipa."
         )
         return
 

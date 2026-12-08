@@ -272,23 +272,41 @@ def _build_goal_preview(
         min(
             int(home_form["sample"] or 0),
             int(away_form["sample"] or 0),
-            len(home_venue),
-            len(away_venue),
         )
         < MIN_TEAM_HISTORY
         or len(league_matches) < MIN_LEAGUE_HISTORY
     ):
         return missing
 
+    home_venue_scored = (
+        float(home_venue["home_goals"].mean())
+        if len(home_venue) >= MIN_TEAM_HISTORY
+        else float(home_form["scored"])
+    )
+    home_venue_conceded = (
+        float(home_venue["away_goals"].mean())
+        if len(home_venue) >= MIN_TEAM_HISTORY
+        else float(home_form["conceded"])
+    )
+    away_venue_scored = (
+        float(away_venue["away_goals"].mean())
+        if len(away_venue) >= MIN_TEAM_HISTORY
+        else float(away_form["scored"])
+    )
+    away_venue_conceded = (
+        float(away_venue["home_goals"].mean())
+        if len(away_venue) >= MIN_TEAM_HISTORY
+        else float(away_form["conceded"])
+    )
     features = {
         "home_avg_scored_5": home_form["scored"],
         "home_avg_conceded_5": home_form["conceded"],
         "away_avg_scored_5": away_form["scored"],
         "away_avg_conceded_5": away_form["conceded"],
-        "home_home_avg_scored_5": float(home_venue["home_goals"].mean()),
-        "home_home_avg_conceded_5": float(home_venue["away_goals"].mean()),
-        "away_away_avg_scored_5": float(away_venue["away_goals"].mean()),
-        "away_away_avg_conceded_5": float(away_venue["home_goals"].mean()),
+        "home_home_avg_scored_5": home_venue_scored,
+        "home_home_avg_conceded_5": home_venue_conceded,
+        "away_away_avg_scored_5": away_venue_scored,
+        "away_away_avg_conceded_5": away_venue_conceded,
     }
     lambda_home, lambda_away = estimate_lambdas_from_features(
         features,

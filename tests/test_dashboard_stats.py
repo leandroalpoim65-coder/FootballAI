@@ -107,6 +107,37 @@ def test_missing_history_returns_null_rates_without_failing():
     assert pd.isna(stats["model_o15_probability"])
 
 
+def test_fixture_stats_use_general_team_form_when_venue_history_is_sparse():
+    historical = pd.DataFrame(
+        [
+            ("2026-01-01", "League", "Opponent H1", "Home", 1, 2),
+            ("2026-01-02", "League", "Opponent H2", "Home", 0, 1),
+            ("2026-01-03", "League", "Opponent H3", "Home", 2, 2),
+            ("2026-01-04", "League", "Away", "Opponent A1", 1, 0),
+            ("2026-01-05", "League", "Away", "Opponent A2", 3, 1),
+            ("2026-01-06", "League", "Away", "Opponent A3", 2, 2),
+        ]
+        + [
+            ("2026-01-07", "League", f"Other H{i}", f"Other A{i}", 1, 1)
+            for i in range(10)
+        ],
+        columns=["date", "league", "home_team", "away_team", "home_goals", "away_goals"],
+    )
+    upcoming = pd.DataFrame(
+        [{"date": "2026-02-01", "league": "League", "home_team": "Home", "away_team": "Away"}]
+    )
+
+    stats = build_over25_support_table(upcoming, historical).iloc[0]
+
+    assert stats["home_sample"] == 0
+    assert stats["away_sample"] == 0
+    assert stats["home_form_sample"] == 3
+    assert stats["away_form_sample"] == 3
+    assert stats["expected_home_goals"] > 0
+    assert stats["expected_away_goals"] > 0
+    assert 0 <= stats["model_home_win_probability"] <= 1
+
+
 def test_probability_commentary_explains_likelihood_without_promising_certainty():
     assert "mais provável acontecer do que não" in probability_commentary("Mais de 2.5", 0.7)
     assert "menos provável acontecer do que não" in probability_commentary("Casa vence", 0.3)
