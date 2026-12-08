@@ -135,17 +135,35 @@ def load_goal_history(leagues: tuple[str, ...], start_date: str, end_date: str) 
             columns=["date", "league", "home_team", "away_team", "home_goals", "away_goals"]
         )
     placeholders = ",".join("?" for _ in leagues)
-    return query(
-        f"""
+    sql = f"""
         SELECT date, league, home_team, away_team, home_goals, away_goals
         FROM matches
         WHERE league COLLATE NOCASE IN ({placeholders})
           AND date >= ? AND date < ?
           AND home_goals IS NOT NULL AND away_goals IS NOT NULL
         ORDER BY date
+    """
+    params = (*leagues, start_date, end_date)
+    history = query(sql, params)
+    if "uefa_matches" not in tables():
+        return history
+
+    uefa_history = query(
+        f"""
+        SELECT date, league, home_team, away_team, home_goals, away_goals
+        FROM uefa_matches
+        WHERE league COLLATE NOCASE IN ({placeholders})
+          AND date >= ? AND date < ?
+          AND home_goals IS NOT NULL AND away_goals IS NOT NULL
+        ORDER BY date
         """,
-        (*leagues, start_date, end_date),
+        params,
     )
+    combined = pd.concat([history, uefa_history], ignore_index=True)
+    return combined.drop_duplicates(
+        subset=["date", "league", "home_team", "away_team"],
+        keep="last",
+    ).sort_values("date", kind="stable").reset_index(drop=True)
 
 
 def load_fixture_support(fixtures: pd.DataFrame) -> pd.DataFrame:
