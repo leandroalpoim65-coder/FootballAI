@@ -49,7 +49,6 @@ def main() -> None:
             observations,
             observed_at,
         )
-        connection.commit()
     finally:
         connection.close()
 
