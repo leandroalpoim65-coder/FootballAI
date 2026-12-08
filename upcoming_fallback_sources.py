@@ -336,6 +336,7 @@ def fetch_odds_api_fallback(
     horizon_days: int = 3,
     reserve_credits: int = 100,
     max_calls: int = 18,
+    leagues: tuple[str, ...] | None = None,
 ) -> tuple[list[dict], dict]:
     """
     Last-resort emergency source.
@@ -366,6 +367,9 @@ def fetch_odds_api_fallback(
     for league in ODDS_API_PRIORITY:
         if calls >= max_calls:
             break
+
+        if leagues is not None and league not in leagues:
+            continue
 
         sport_key = LEAGUE_SPORT_KEY.get(league)
         if not sport_key or sport_key not in active_keys:

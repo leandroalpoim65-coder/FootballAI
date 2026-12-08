@@ -36,7 +36,7 @@ class UpcomingFallbackSourcesTests(unittest.TestCase):
         with (
             patch(
                 "upcoming_fallback_sources.odds_api_quota",
-                return_value=({"soccer_uefa_champs_league"}, 500),
+                return_value=({"soccer_uefa_champs_league", "soccer_epl"}, 500),
             ),
             patch(
                 "upcoming_fallback_sources.http_get_json",
@@ -49,6 +49,7 @@ class UpcomingFallbackSourcesTests(unittest.TestCase):
                 horizon_days=2,
                 reserve_credits=100,
                 max_calls=1,
+                leagues=("UEFA Champions League",),
             )
 
         self.assertEqual(len(observations), 1)

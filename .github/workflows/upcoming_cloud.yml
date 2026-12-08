@@ -62,8 +62,10 @@ jobs:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           UEFA_UPCOMING_DAYS: "7"
           UEFA_UPCOMING_MAX_REQUESTS: "28"
+          ODDS_API_UPCOMING_RESERVE: "100"
         run: python uefa_upcoming_cloud.py
 
       - name: Freeze V10 decisions from full upcoming universe

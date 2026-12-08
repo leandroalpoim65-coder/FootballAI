@@ -7,6 +7,7 @@ from agent.uefa_competitions import UEFA_COMPETITIONS
 from upcoming_fallback_sources import (
     API_FOOTBALL_LEAGUE_ID_MAP,
     fetch_api_football_fallback,
+    fetch_odds_api_fallback,
 )
 from upcoming_football_data_cloud import (
     APP_TIMEZONE,
@@ -39,6 +40,20 @@ def main() -> None:
     )
     allowed = set(UEFA_COMPETITIONS.values())
     observations = [row for row in observations if row.get("league") in allowed]
+    source = "API-Football"
+    odds_metadata = None
+    odds_api_key = os.getenv("ODDS_API_KEY", "").strip()
+    if not observations and odds_api_key:
+        odds_observations, odds_metadata = fetch_odds_api_fallback(
+            today,
+            odds_api_key,
+            horizon_days=horizon,
+            reserve_credits=max(0, int(os.getenv("ODDS_API_UPCOMING_RESERVE", "100"))),
+            max_calls=budget,
+            leagues=("UEFA Champions League",),
+        )
+        observations = [row for row in odds_observations if row.get("league") in allowed]
+        source = "The Odds API"
 
     connection = connect_turso()
     try:
@@ -54,6 +69,7 @@ def main() -> None:
 
     print("FOOTBALLAI — UEFA UPCOMING")
     print(f"Janela                   : {horizon} dias")
+    print(f"Fonte                    : {source}")
     print(f"Observações UEFA         : {len(observations)}")
     print(f"Criadas                  : {created}")
     print(f"Atualizadas              : {updated}")
@@ -62,6 +78,8 @@ def main() -> None:
     print(f"Quota restante reportada : {metadata.get('remaining')}")
     if metadata.get("error"):
         print(f"Aviso                    : {metadata.get('error')}")
+    if odds_metadata and odds_metadata.get("error"):
+        print(f"Aviso The Odds API       : {odds_metadata.get('error')}")
 
 
 if __name__ == "__main__":
