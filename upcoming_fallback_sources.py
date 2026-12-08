@@ -40,6 +40,7 @@ API_FOOTBALL_LEAGUE_ID_MAP = {
 }
 
 ODDS_API_PRIORITY = [
+    "UEFA Champions League",
     "England",
     "England Championship",
     "Spain",

@@ -38,6 +38,7 @@ OBS_TABLE = "closing_odds_observations"
 
 LEAGUE_SPORT_KEY = {
     "Belgium First Division A": "soccer_belgium_first_div",
+    "UEFA Champions League": "soccer_uefa_champs_league",
     "England": "soccer_epl",
     "England Championship": "soccer_efl_champ",
     "England League One": "soccer_england_league1",
